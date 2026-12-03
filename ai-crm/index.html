@@ -47,8 +47,6 @@ h2.sec.red{color:var(--red)}
 .btn:active{transform:scale(.97)}
 .btn.primary{background:var(--green);color:#000;box-shadow:none}
 .btn.primary:hover{background:#3be477}
-.btn.gold{background:#eeeeee;color:#181818;box-shadow:none}
-.btn.gold:hover{background:#fff}
 .btn.danger{background:transparent;color:var(--red);box-shadow:inset 0 0 0 1px var(--red)}
 .btn.danger:hover{background:var(--red-l)}
 .btn.ghost{background:transparent}
@@ -99,6 +97,8 @@ input[type=search],.search input{border-radius:var(--pill);padding-left:20px}
 .req{color:var(--red);font-size:12px;margin-left:4px}
 .opt{color:var(--muted);font-weight:400;font-size:12px;margin-left:4px}
 .hint{font-size:13px;color:var(--muted);margin:0 0 8px}
+.info{appearance:none;border:0;background:var(--surface);color:var(--muted);font:inherit;font-size:12px;font-weight:700;width:22px;height:22px;border-radius:50%;margin-left:6px;cursor:pointer;vertical-align:middle;padding:0}
+.info[aria-expanded=true]{background:var(--ink);color:#000}
 .phase{box-shadow:inset 4px 0 0 var(--green),var(--shadow)}
 .phase.prep{box-shadow:inset 4px 0 0 var(--blue),var(--shadow)}
 .phase-label{display:inline-block;font-size:12px;font-weight:700;padding:2px 10px;border-radius:var(--pill);margin-bottom:8px}
@@ -160,7 +160,7 @@ input[type=search],.search input{border-radius:var(--pill);padding-left:20px}
 </style>
 </head>
 <body>
-<div class="banner" id="banner">이 기기의 브라우저에만 저장됩니다<small id="banner-sub">정기적으로 ‘더보기 → 백업 내보내기’를 해 주세요</small></div>
+<div class="banner" id="banner" hidden>이 기기의 브라우저에만 저장됩니다<small id="banner-sub">정기적으로 ‘더보기 → 백업 내보내기’를 해 주세요</small></div>
 <main id="view" aria-live="polite"></main>
 <nav class="nav" aria-label="주요 메뉴"><div class="nav-in">
   <a href="#/today" data-tab="today"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>오늘</a>
@@ -296,7 +296,11 @@ function fld(label, name, val, o = {}){
   if (o.area) ctl = `<textarea id="${id}" name="${name}" rows="${o.rows || 3}" placeholder="${esc(o.ph || '')}">${esc(val)}</textarea>`;
   else if (o.options) ctl = `<select id="${id}" name="${name}">${o.options.map(([v, t]) => `<option value="${esc(v)}" ${String(v) === String(val ?? '') ? 'selected' : ''}>${esc(t)}</option>`).join('')}</select>`;
   else ctl = `<input id="${id}" name="${name}" type="${o.type || 'text'}" value="${esc(val)}" placeholder="${esc(o.ph || '')}" ${o.req ? 'required' : ''} ${o.type === 'text' || !o.type ? 'autocomplete="off"' : ''}>`;
-  return `<div class="fld"><label for="${id}">${label}${o.req ? '<b class="req">필수</b>' : (o.noOpt ? '' : '<span class="opt">선택</span>')}</label>${o.hint ? `<p class="hint">${o.hint}</p>` : ''}${ctl}</div>`;
+  const req = o.req ? '<b class="req">필수</b>' : (o.noOpt ? '' : '<span class="opt">선택</span>');
+  if (!o.hint) return `<div class="fld"><label for="${id}">${label}${req}</label>${ctl}</div>`;
+  const open = !db.customers.length;   // 처음 쓸 때만 설명을 펼쳐 둔다
+  return `<div class="fld"><label for="${id}" style="display:inline-block">${label}${req}</label><button type="button" class="info" data-act="hint" aria-expanded="${open}" aria-label="${esc(label)} 설명 보기">i</button>`
+    + `<p class="hint" ${open ? '' : 'hidden'}>${o.hint}</p>${ctl}</div>`;
 }
 const stageOpts = () => STAGES.map((s, i) => [i + 1, `${i + 1}단계 · ${s}`]);
 
@@ -333,6 +337,7 @@ const rerender = () => route(true);
 function updateBanner(){
   const b = $('#banner'), sub = $('#banner-sub'), lb = db.settings.lastBackup;
   const stale = db.customers.length && (!lb || lb < addDays(today(), -7));
+  b.hidden = !stale;   // 평소에는 숨기고, 백업이 7일 넘게 밀렸을 때만 경고로 띄운다
   b.style.background = stale ? 'var(--gold-l)' : ''; b.style.color = stale ? 'var(--gold)' : '';
   sub.textContent = !db.customers.length ? '정기적으로 ‘더보기 → 백업 내보내기’를 해 주세요'
     : lb ? `마지막 백업 ${fd(lb)}${stale ? ' · 백업한 지 일주일이 넘었습니다' : ''}` : '아직 백업하지 않았습니다 · 더보기 → 백업 내보내기';
@@ -396,17 +401,18 @@ function vToday(){
   const fu = fuAll.filter(f => f.kind !== 'product_check'), pchk = fuAll.filter(f => f.kind === 'product_check');
   const msgs = db.messages.filter(x => x.status === 'scheduled' && x.scheduledDate && x.scheduledDate <= t && live(x) && cust(x.customerId).contactStatus !== 'stop')
     .sort((a, b) => (a.scheduledDate + (a.scheduledTime || '')).localeCompare(b.scheduledDate + (b.scheduledTime || '')));
-  const sec = (title, n, body, cls = '') => `<h2 class="sec ${cls}">${title}<span class="cnt">${n}</span></h2>${body}`;
-  const empty = msg => `<div class="empty">${msg}</div>`;
+  const sec = (title, n, body, cls = '') => n ? `<h2 class="sec ${cls}">${title}<span class="cnt">${n}</span></h2>${body}` : '';   // 빈 구역은 보이지 않는다
+  const empty = () => '';
+  const nothing = !overdue.length && !dueToday.length && !msgs.length && !todayM.length && !fu.length && !pchk.length && !unrec.length;
   const fuWhy = f => (f.date < t ? `연락 예정일 ${rel(f.date)}` : f.date === t ? '오늘 연락 예정' : `${rel(f.date)} 연락 예정`) + ' · ' + (f.scheduleStatus === 'agreed' ? '고객과 합의한 일정' : f.scheduleStatus === 'planned' ? '내가 계획한 일정' : '일정 미정');
   return `
   <header class="top"><div class="grow"><div class="brand"><i></i>${esc(name)}</div><h1>오늘 · ${fd(t)}</h1></div></header>
   ${!storageOk ? '<div class="note red">이 브라우저에서 저장소를 사용할 수 없어 새로고침하면 내용이 사라집니다.</div>' : ''}
   ${db.customers.length === 0 ? `<div class="card"><h3>처음 오셨나요?</h3><p class="muted" style="margin-bottom:0">아래 ‘사람 추가’로 첫 고객을 등록하고 만남 준비부터 시작해 보세요.</p></div>` : ''}
   <div class="grid3">
-    <a class="btn primary" href="#/people/new"><b>＋</b>사람 추가</a>
-    <button class="btn gold" data-act="pick" data-mode="prep"><b>☰</b>만남 준비</button>
-    <button class="btn" data-act="pick" data-mode="record"><b>✎</b>빠른 기록</button>
+    <a class="btn ${db.customers.length ? '' : 'primary'}" href="#/people/new"><b>＋</b>사람 추가</a>
+    <button class="btn" data-act="pick" data-mode="prep"><b>☰</b>만남 준비</button>
+    <button class="btn ${db.customers.length ? 'primary' : ''}" data-act="pick" data-mode="record"><b>✎</b>빠른 기록</button>
   </div>
   ${sec('기한이 지난 내 약속', overdue.length, overdue.map(p => pCard(p)).join('') || empty('기한이 지난 약속이 없습니다.'), overdue.length ? 'red' : '')}
   ${sec('오늘 완료할 내 약속', dueToday.length, dueToday.map(p => pCard(p)).join('') || empty('오늘 기한인 약속이 없습니다.'))}
@@ -422,7 +428,8 @@ function vToday(){
   ${sec('다음 연락 일정 (7일 이내)', fu.length, (fu.map(f => fCard(f, {why: fuWhy(f)})).join('') || empty('7일 안에 예정된 연락이 없습니다.')) + (excluded ? `<p class="muted small">연락 보류·중단 상태인 사람의 연락 일정 ${excluded}건은 제외했습니다.</p>` : ''))}
   ${sec('제품 사용 경험 확인 (7일 이내)', pchk.length, pchk.map(f => fCard(f, {why: fuWhy(f)})).join('') || empty('예정된 확인이 없습니다.'))}
   ${sec('아직 기록하지 않은 만남', unrec.length, unrec.map(m => mCard(m)).join('') || empty('정리할 만남이 없습니다.'))}
-  <p class="muted small mt16">정렬 기준: 약속 기한 → 오늘 일정 → 고객과 합의한 연락일 → 내가 계획한 연락일. 고객을 점수로 평가하지 않습니다.</p>`;
+  ${nothing && db.customers.length ? `<div class="empty mt16">오늘 확인할 약속·만남·연락이 없습니다.${excluded ? ` (연락 보류·중단 ${excluded}건 제외)` : ''}</div>` : ''}
+  ${nothing ? '' : '<p class="muted small mt16">정렬 기준: 약속 기한 → 오늘 일정 → 고객과 합의한 연락일 → 내가 계획한 연락일. 고객을 점수로 평가하지 않습니다.</p>'}`;
 }
 
 /* ===== 사람 목록 ===== */
@@ -735,13 +742,7 @@ function vMore(){
   const sampleN = db.customers.filter(c => c.sample).length;
   return `<header class="top"><h1>더보기</h1></header>
   <div class="card"><h3>저장 위치: 이 기기</h3>
-    <p>모든 기록은 <b>지금 쓰는 기기의 이 브라우저</b>에만 저장되고, 서버로 전송되지 않습니다. (아래 노션 DB 연결을 켠 경우에만 <b>내 노션</b>으로 보냅니다)</p>
-    <ul class="small" style="padding-left:20px;margin:8px 0">
-      <li>다른 기기나 다른 브라우저와 자동으로 동기화되지 않습니다.</li>
-      <li>브라우저의 사이트 데이터를 지우거나 기기를 잃어버리면 기록도 사라집니다. <b>백업을 자주 해 주세요.</b></li>
-      <li>잠금 기능이 없으니 다른 사람과 함께 쓰는 기기에서는 사용하지 마세요.</li>
-      <li>고객정보는 본인 동의 범위 안에서 꼭 필요한 것만 기록하세요.</li>
-    </ul>
+    <p style="margin-top:0">기록은 <b>이 기기의 이 브라우저</b>에만 저장됩니다. 다른 기기와 합쳐지지 않으니 <b>백업을 자주</b> 해 주세요. 노션 연결을 켜면 내 노션으로도 보냅니다.</p>
     <p class="muted small">사람 ${n.c}명 · 만남 ${n.m}건 · 약속 ${n.p}건 저장됨 · 마지막 백업 ${db.settings.lastBackup ? fd(db.settings.lastBackup) : '없음'}</p></div>
   <div class="card"><h3>바로가기</h3><div class="grid3">
     <a class="btn" href="#/messages">메시지</a><a class="btn" href="#/products">제품 자료</a><a class="btn" href="#/styles">스타일 기록</a></div></div>
@@ -785,27 +786,44 @@ function dataStamp(){
    노션 키·연결 정보는 이 기기의 별도 저장 칸(NKEY)에만 두고, 백업 파일에는 넣지 않는다. */
 const NKEY = 'meetcode_notion';
 const NOTION_AUTO_DELAY = 20000;
-// [DB 이름, 아이콘, [[칸 이름, 종류, 기록의 항목]]]  종류: title text date number select multi rel:대상DB
+// [DB 이름, 아이콘, [[칸 이름, 종류, 기록의 항목]]]  종류: title text date number select multi rel:대상DB(값이 배열이면 여러 개 연결)
+// DB는 3개: 고객 · 스케줄(만남·약속·후속 행동·상대 계획·메시지) · 제품(제품 자료와 고객별 제품 기록).
+// 스케줄·제품이 고객을 가리키므로 고객 → 스케줄 → 제품 순서로 만들고 보낸다.
 const NOTION_DBS = [
   ['고객', '👤', [['이름', 'title', 'name'], ['앱 ID', 'text', 'id'], ['직업·활동', 'text', 'job'], ['처음 알게 된 계기', 'text', 'source'],
     ['관계 단계', 'select', 'stage'], ['연락 상태', 'select', 'contactStatus'], ['관심 활동 태그', 'multi', 'tags'], ['관심사', 'text', 'interests'],
-    ['최근 만남', 'date', 'lastMeeting'], ['만남 횟수', 'number', 'count'], ['재구매 안내', 'select', 'reorder'], ['메모', 'text', 'memo'],
-    ['등록일', 'date', 'created']]],
-  ['제품 자료', '📦', [['제품', 'title', 'name'], ['앱 ID', 'text', 'id'], ['분류', 'select', 'category'], ['사용 방법 안내', 'text', 'guide'],
-    ['자료 출처', 'text', 'source'], ['확인일', 'date', 'checkedDate'], ['메모', 'text', 'note']]],
-  ['만남', '🤝', [['제목', 'title', 'title'], ['앱 ID', 'text', 'id'], ['고객', 'rel:고객', 'customerId'], ['날짜', 'date', 'date'],
-    ['시간', 'text', 'time'], ['장소·방식', 'text', 'place'], ['목적', 'text', 'purpose'], ['상태', 'select', 'status'], ['핵심 대화', 'text', 'talk'],
-    ['새롭게 알게 된 내용', 'text', 'learned'], ['상대가 직접 말한 관심사', 'text', 'saidInterests'], ['내가 제공한 가치', 'text', 'valueGiven'],
-    ['다음 행동', 'text', 'nextAction'], ['연락 예정일', 'date', 'contactDate'], ['옷차림 코드', 'text', 'outfit']]],
-  ['약속', '✅', [['내용', 'title', 'content'], ['앱 ID', 'text', 'id'], ['고객', 'rel:고객', 'customerId'], ['만남', 'rel:만남', 'meetingId'],
-    ['종류', 'select', 'kind'], ['약속한 날', 'date', 'promisedDate'], ['기한', 'date', 'dueDate'], ['상태', 'select', 'status'],
-    ['완료일', 'date', 'doneDate'], ['일정 상태', 'select', 'sched']]],
-  ['제품 기록', '🧴', [['제목', 'title', 'title'], ['앱 ID', 'text', 'id'], ['고객', 'rel:고객', 'customerId'], ['제품 자료', 'rel:제품 자료', 'productId'],
-    ['종류', 'select', 'type'], ['제품', 'text', 'productName'], ['날짜', 'date', 'date'], ['내용', 'text', 'text'], ['금액·수량(수동 기록)', 'text', 'amount']]],
-  ['메시지', '💬', [['내용', 'title', 'body'], ['앱 ID', 'text', 'id'], ['고객', 'rel:고객', 'customerId'], ['상태', 'select', 'status'],
-    ['보낼 날짜', 'date', 'scheduledDate'], ['시간', 'text', 'time'], ['보낸 표시 시각', 'date', 'sentAt']]]
+    ['최근 만남', 'date', 'lastMeeting'], ['만남 횟수', 'number', 'count'], ['다음 연락 예정일', 'date', 'nextContact'],
+    ['진행 중인 내 약속', 'number', 'openPromises'], ['재구매 안내', 'select', 'reorder'], ['메모', 'text', 'memo'], ['등록일', 'date', 'created']]],
+  ['스케줄', '📅', [['제목', 'title', 'title'], ['앱 ID', 'text', 'id'], ['고객', 'rel:고객', 'customerId'], ['종류', 'select', 'kind'],
+    ['날짜', 'date', 'date'], ['시간', 'text', 'time'], ['상태', 'select', 'status'], ['장소·방식', 'text', 'place'], ['목적', 'text', 'purpose'],
+    ['내용', 'text', 'content'], ['새롭게 알게 된 내용', 'text', 'learned'], ['상대가 직접 말한 관심사', 'text', 'saidInterests'],
+    ['내가 제공한 가치', 'text', 'valueGiven'], ['다음 행동', 'text', 'nextAction'], ['완료일', 'date', 'doneDate'],
+    ['일정 상태', 'select', 'sched'], ['옷차림 코드', 'text', 'outfit']]],
+  ['제품', '🧴', [['제목', 'title', 'title'], ['앱 ID', 'text', 'id'], ['고객', 'rel:고객', 'customerId'], ['종류', 'select', 'type'],
+    ['제품', 'text', 'productName'], ['분류', 'select', 'category'], ['날짜', 'date', 'date'], ['내용', 'text', 'text'],
+    ['금액·수량(수동 기록)', 'text', 'amount'], ['사용 방법 안내', 'text', 'guide'], ['자료 출처', 'text', 'source']]]
 ];
-const RECORD_KEY = {'고객': 'customers', '제품 자료': 'products', '만남': 'meetings', '약속': 'promises', '제품 기록': 'productEvents', '메시지': 'messages'};
+const RECORD_KEY = {'고객': 'customers', '스케줄': 'schedule', '제품': 'products'};
+// 선택지 색 (새로 만드는 선택 칸에 미리 넣는다)
+const NOTION_OPTIONS = {
+  '관계 단계': STAGES.map((s, i) => [`${i + 1}단계 · ${s}`, ['gray', 'brown', 'yellow', 'orange', 'green', 'blue', 'purple'][i]]),
+  '연락 상태': [['연락 가능', 'green'], ['연락 보류', 'yellow'], ['연락 중단', 'red']],
+  '재구매 안내': [['아직 모름', 'gray'], ['재구매 안내를 원함', 'green'], ['원하지 않음', 'red']],
+  '종류': [['만남', 'orange'], ['내 약속', 'green'], ['후속 행동', 'yellow'], ['상대가 말한 계획', 'gray'], ['메시지', 'pink'],
+    ['제품 자료', 'purple'], ['관심 제품', 'yellow'], ['체험', 'blue'], ['사용 시작', 'blue'], ['안내한 사용 방법', 'gray'],
+    ['고객이 말한 사용 경험', 'green'], ['질문·요청', 'orange'], ['불편 사항(고객 발언)', 'red'], ['구매 (수동 기록)', 'green']],
+  '상태': [['예정', 'blue'], ['진행 중', 'yellow'], ['완료', 'green'], ['취소', 'gray'], ['초안', 'default'], ['발송 예약', 'purple'], ['보냄', 'green']],
+  '일정 상태': [['합의됨', 'green'], ['내가 계획함', 'blue'], ['미정', 'gray']],
+};
+// DB를 새로 만들 때만 더하는 계산 칸과 설명 (사용자가 지운 칸을 다시 만들지 않도록 처음 한 번만)
+const NOTION_EXTRA = {
+  '고객': {desc: '고객 한 명당 한 줄. 고객 페이지 본문의 ‘고객 한눈에 보기’에 할 일·만남·제품이 정리됩니다. 앱에서 보낸 칸은 앱 기록으로 바뀌니, 직접 적을 내용은 페이지 본문 아래에 적으세요.',
+    formulas: {'연락 알림': 'if(empty(prop("다음 연락 예정일")), "", if(dateBetween(prop("다음 연락 예정일"), today(), "days") < 0, "🔴 연락 지남", if(dateBetween(prop("다음 연락 예정일"), today(), "days") == 0, "🟠 오늘 연락", if(dateBetween(prop("다음 연락 예정일"), today(), "days") <= 3, "🟡 3일 안", ""))))',
+      '마지막 만남 후': 'if(empty(prop("최근 만남")), "", format(dateBetween(today(), prop("최근 만남"), "days")) + "일")'}},
+  '스케줄': {desc: '날짜가 있는 모든 일: 만남 · 내 약속 · 후속 행동 · 상대가 말한 계획 · 메시지. ‘종류’로 나누고 ‘고객’으로 연결됩니다. 달력 보기로 바꾸면 일정표처럼 볼 수 있습니다.',
+    formulas: {'남은 날': 'if(empty(prop("날짜")) or prop("상태") == "완료" or prop("상태") == "취소" or prop("상태") == "보냄", "", if(dateBetween(prop("날짜"), today(), "days") < 0, "지남 " + format(abs(dateBetween(prop("날짜"), today(), "days"))) + "일", if(dateBetween(prop("날짜"), today(), "days") == 0, "오늘", "D-" + format(dateBetween(prop("날짜"), today(), "days")))))'}},
+  '제품': {desc: '제품 자료(사용법·출처, 고객 없음)와 고객별 제품 기록(관심·체험·구매 등)을 ‘종류’로 나눠 함께 관리합니다.', formulas: {}},
+};
 let notionTimer = null, notionBusy = false;
 
 function nState(){ try { return JSON.parse(localStorage.getItem(NKEY)) || {}; } catch(e){ return {}; } }
@@ -840,36 +858,116 @@ async function notionEnsureDbs(api, page){
     for (const b of r.results) if (b.type === 'child_database' && !found[b.child_database.title]) found[b.child_database.title] = b.id;
     cursor = r.has_more ? r.next_cursor : null;
   } while (cursor);
+  const schema = (t, col) => t === 'title' ? {title: {}} : t === 'text' ? {rich_text: {}} : t === 'date' ? {date: {}} : t === 'number' ? {number: {}}
+    : t === 'select' ? {select: {options: (NOTION_OPTIONS[col] || []).map(([name, color]) => ({name, color}))}} : t === 'multi' ? {multi_select: {options: []}}
+    : {relation: {database_id: found[t.slice(4)], type: 'dual_property', dual_property: {}}};
+  // 상대 DB에 생긴 관계 칸 이름을 이 DB 이름으로 바꾼다
+  const nameBackLinks = async (dbObj, cols, name) => {
+    for (const col of cols){
+      const rel = dbObj.properties[col].relation, synced = rel.dual_property && rel.dual_property.synced_property_name;
+      if (synced && synced !== name) await api('patch', 'databases/' + rel.database_id, {properties: {[synced]: {name}}});
+    }
+  };
+  const TYPE = {title: 'title', text: 'rich_text', date: 'date', number: 'number', select: 'select', multi: 'multi_select'};
+  const cols = {};   // DB별 {앱 칸 이름: 노션에서 실제로 쓸 칸 이름} (사용자가 만든 칸을 그대로 쓰기 위해)
   for (const [name, icon, fields] of NOTION_DBS){
-    if (found[name]) continue;
-    const props = {}, backs = {};
-    for (const [col, t] of fields){
-      props[col] = t === 'title' ? {title: {}} : t === 'text' ? {rich_text: {}} : t === 'date' ? {date: {}} : t === 'number' ? {number: {}}
-        : t === 'select' ? {select: {options: []}} : t === 'multi' ? {multi_select: {options: []}}
-        : {relation: {database_id: found[t.slice(4)], type: 'dual_property', dual_property: {}}};
-      if (t.startsWith('rel:')) backs[col] = name;
+    const map = cols[name] = {};
+    if (found[name]){
+      // 이미 있는 DB(사용자가 만든 DB 포함): 쓸 수 있는 칸은 그대로 쓰고, 없는 칸만 더한다. 사용자 칸은 지우거나 바꾸지 않는다.
+      const cur = await api('get', 'databases/' + found[name]);
+      const P = cur.properties, add = {}, rels = [];
+      const sameType = (prop, t) => prop && (t.startsWith('rel:') ? prop.type === 'relation' && prop.relation.database_id.replace(/-/g, '') === found[t.slice(4)].replace(/-/g, '') : prop.type === TYPE[t]);
+      for (const [col, t] of fields){
+        if (t === 'title'){ map[col] = Object.keys(P).find(k => P[k].type === 'title'); continue; }   // 제목 칸 이름은 DB마다 다르다 (예: Name)
+        const alias = t === 'date' && col === '날짜' ? ['날짜', 'Date', '일정'] : [col];
+        const hit = alias.find(a => sameType(P[a], t));
+        if (hit){ map[col] = hit; continue; }
+        if (P[col]){ map[col] = null; continue; }   // 같은 이름의 다른 종류 칸이 있으면 건드리지 않고 그 항목은 보내지 않는다
+        add[col] = schema(t, col); map[col] = col;
+        if (t.startsWith('rel:')) rels.push(col);
+      }
+      if (Object.keys(add).length) await nameBackLinks(await api('patch', 'databases/' + found[name], {properties: add}), rels, name);
+      continue;
     }
+    const props = {}, rels = [];
+    for (const [col, t] of fields){ props[col] = schema(t, col); map[col] = col; if (t.startsWith('rel:')) rels.push(col); }
+    const extra = NOTION_EXTRA[name] || {formulas: {}};
+    for (const col in extra.formulas) props[col] = {formula: {expression: extra.formulas[col]}};
     const created = await api('post', 'databases', {parent: {type: 'page_id', page_id: page}, icon: {type: 'emoji', emoji: icon},
-      title: [{type: 'text', text: {content: name}}], properties: props});
+      title: [{type: 'text', text: {content: name}}], properties: props, ...(extra.desc ? {description: [{type: 'text', text: {content: extra.desc}}]} : {})});
     found[name] = created.id;
-    // 상대 DB에 생긴 관계 칸 이름을 이 DB 이름으로 바꾼다
-    for (const col in backs){
-      const rel = created.properties[col].relation, synced = rel.dual_property && rel.dual_property.synced_property_name;
-      if (synced && synced !== backs[col]) await api('patch', 'databases/' + rel.database_id, {properties: {[synced]: {name: backs[col]}}});
-    }
+    await nameBackLinks(created, rels, name);
   }
-  return found;
+  return {ids: found, cols};
 }
-function notionProps(fields, r, pages){
+// 고객 페이지 안의 '한눈에 보기' 상자 (앱이 자동으로 쓰고 고친다)
+const SUMMARY_TITLE = '📋 고객 한눈에 보기 (앱에서 자동 작성)';
+function customerSummaryBlock(c, rec, pages){
+  const rich = (t, o = {}) => ({type: 'text', text: {content: String(t).slice(0, 2000)}, annotations: {bold: !!o.bold, color: o.color || 'default'}});
+  const link = (db, id, fallback) => pages[db + '|' + id] ? {type: 'mention', mention: {page: {id: pages[db + '|' + id]}}} : rich(fallback || '(제목 없음)');
+  const h = t => ({object: 'block', type: 'heading_3', heading_3: {rich_text: [rich(t)]}});
+  const li = parts => ({object: 'block', type: 'bulleted_list_item', bulleted_list_item: {rich_text: parts}});
+  const p = parts => ({object: 'block', type: 'paragraph', paragraph: {rich_text: parts}});
+  const none = p([rich('기록 없음', {color: 'gray'})]);
+  const sched = rec.schedule.filter(x => x.customerId === c.id);
+  const byDate = (k, desc) => (a, b) => desc ? String(b[k] || '').localeCompare(String(a[k] || '')) : String(a[k] || '9').localeCompare(String(b[k] || '9'));
+  const LIMIT = 15;
+  const todo = sched.filter(x => (x.kind === '내 약속' || x.kind === '후속 행동' || (x.kind === '만남' && x.status === '예정')) && (x.status === '진행 중' || x.status === '예정')).sort(byDate('date'));
+  const plans = sched.filter(x => x.kind === '상대가 말한 계획').sort(byDate('date', true));
+  const done = sched.filter(x => x.kind !== '만남' && x.status === '완료').sort(byDate('doneDate', true));
+  const meets = sched.filter(x => x.kind === '만남' && x.status !== '예정').sort(byDate('date', true));
+  const evs = rec.products.filter(x => x.customerId === c.id).sort(byDate('date', true));
+  const msgs = sched.filter(x => x.kind === '메시지').sort(byDate('date', true));
+  const section = (title, list, row) => [h(title), ...(list.length ? list.slice(0, LIMIT).map(row) : [none])];
+  const gray = t => rich(t, {color: 'gray'});
+  const kids = [
+    p([rich(`${c.stage} · ${c.contactStatus}`, {bold: true}), rich(`  ·  최근 만남 ${c.lastMeeting || '없음'} · 만남 ${c.count}회 · 다음 연락 ${c.nextContact || '미정'}`)]),
+    ...section('✅ 해야 할 일·예정', todo, x => li([link('스케줄', x.id, x.title), gray(`  ${x.kind}${x.date ? ' · ' + x.date : ''}`)])),
+    ...section('🗣 상대가 말한 계획', plans, x => li([link('스케줄', x.id, x.title), gray(x.date ? `  ${x.date}` : '')])),
+    ...section('🤝 만남 기록 (최근 순)', meets, x => li([link('스케줄', x.id, x.title), gray(x.content ? '  ' + cut(x.content, 60) : '')])),
+    ...section('🧴 제품', evs, x => li([link('제품', x.id, x.title), gray(`  ${x.type}${x.text ? ' · ' + cut(x.text, 40) : ''}`)])),
+    ...section('💬 메시지', msgs, x => li([link('스케줄', x.id, x.title), gray(`  ${x.status}${x.date ? ' · ' + x.date : ''}`)])),
+    ...(done.length ? section('☑️ 완료한 약속', done, x => li([link('스케줄', x.id, x.title), gray(x.doneDate ? `  완료 ${x.doneDate}` : '')])) : []),
+    p([rich('이 상자는 앱 기록으로 자동으로 바뀝니다. 직접 메모는 상자 밖(아래)에 적어 주세요.', {color: 'gray'})]),
+  ];
+  return {object: 'block', type: 'callout', callout: {icon: {type: 'emoji', emoji: '📋'}, color: 'gray_background', rich_text: [rich(SUMMARY_TITLE, {bold: true})], children: kids}};
+}
+async function syncCustomerSummaries(api, rec, pages, s){
+  const boxes = s.boxes || {};
+  let n = 0;
+  for (const c of rec.customers){
+    const pageId = pages['고객|' + c.id]; if (!pageId) continue;
+    const block = customerSummaryBlock(c, rec, pages), h = hashStr(JSON.stringify(block)), old = boxes[c.id] || {};
+    if (old.hash === h && old.page === pageId) continue;
+    // 이 기기에 상자 위치 기록이 없으면 페이지에서 예전 상자를 찾는다 (중복 상자 방지)
+    let oldBlock = old.page === pageId ? old.block : null;
+    if (!oldBlock){
+      const r = await api('get', `blocks/${pageId}/children?page_size=100`);
+      const b = r.results.find(x => x.type === 'callout' && (x.callout.rich_text || []).map(t => t.plain_text).join('') === SUMMARY_TITLE);
+      oldBlock = b ? b.id : null;
+    }
+    // 새 상자를 예전 상자 바로 뒤에 넣고 예전 상자를 지운다 (페이지 안 위치 유지)
+    const r = await api('patch', `blocks/${pageId}/children`, oldBlock ? {children: [block], after: oldBlock} : {children: [block]});
+    if (oldBlock){ try { await api('delete', 'blocks/' + oldBlock); } catch(e){ if (!e.gone) throw e; } }
+    boxes[c.id] = {page: pageId, block: r.results[r.results.length - 1].id, hash: h};
+    nPatch({boxes});
+    n++;
+  }
+  for (const id of Object.keys(boxes)) if (!rec.customers.some(c => c.id === id)) delete boxes[id];
+  nPatch({boxes});
+  return n;
+}
+function notionProps(fields, r, pages, map = {}){
   const rich = v => { v = v == null ? '' : String(v); return v ? [{type: 'text', text: {content: v.slice(0, 2000)}}] : []; };
   const opt = v => String(v).split(',').join(' ').slice(0, 100);   // 노션 선택지에는 쉼표를 쓸 수 없다
   const p = {};
   for (const [col, t, k] of fields){
-    const v = r[k];
-    p[col] = t === 'title' ? {title: rich(v || '(내용 없음)')} : t === 'text' ? {rich_text: rich(v)} : t === 'date' ? {date: v ? {start: String(v)} : null}
+    const v = r[k], to = col in map ? map[col] : col;
+    if (!to) continue;
+    p[to] = t === 'title' ? {title: rich(v || '(내용 없음)')} : t === 'text' ? {rich_text: rich(v)} : t === 'date' ? {date: v ? {start: String(v)} : null}
       : t === 'number' ? {number: v === '' || v == null ? null : Number(v)} : t === 'select' ? {select: v ? {name: opt(v)} : null}
       : t === 'multi' ? {multi_select: (v || []).filter(Boolean).map(x => ({name: opt(x)}))}
-      : {relation: v && pages[t.slice(4) + '|' + v] ? [{id: pages[t.slice(4) + '|' + v]}] : []};
+      : {relation: [].concat(v || []).map(x => pages[t.slice(4) + '|' + x]).filter(Boolean).map(id => ({id}))};
   }
   return p;
 }
@@ -878,7 +976,7 @@ async function notionSync(){
   if (!s.key || !s.page) throw new Error('노션 키와 페이지 주소를 먼저 저장하세요.');
   const api = (m, p, b) => notionApi(s.key, m, p, b);
   const stamp = dataStamp(), rec = notionRecords();
-  const dbs = await notionEnsureDbs(api, s.page);
+  const {ids: dbs, cols} = await notionEnsureDbs(api, s.page);
   // 노션에 이미 있는 페이지를 '앱 ID'로 찾는다 (이 기기 저장 공간이 지워져도 중복으로 만들지 않게)
   const pages = {};
   for (const [name] of NOTION_DBS){
@@ -897,7 +995,7 @@ async function notionSync(){
     for (const r of rec[RECORD_KEY[name]]){
       const key = name + '|' + r.id;
       seen[key] = true;
-      const props = notionProps(fields, r, pages), h = hashStr(JSON.stringify(props));
+      const props = notionProps(fields, r, pages, cols[name]), h = hashStr(JSON.stringify(props));
       if (pages[key] && sent[key] === h) continue;   // 바뀌지 않은 기록은 건너뛴다
       if (pages[key]) { await api('patch', 'pages/' + pages[key], {properties: props}); res.updated++; }
       else { const pg = await api('post', 'pages', {parent: {database_id: dbs[name]}, properties: props}); pages[key] = pg.id; res.created++; }
@@ -911,7 +1009,9 @@ async function notionSync(){
     if (pages[key]){ try { await api('patch', 'pages/' + pages[key], {archived: true}); } catch(e){ if (!e.gone) throw e; } res.archived++; }
     delete sent[key];
   }
-  nPatch({sent, stamp, last: new Date().toISOString(), result: res, error: ''});
+  nPatch({sent});
+  res.boxes = await syncCustomerSummaries(api, rec, pages, nState());
+  nPatch({stamp, last: new Date().toISOString(), result: res, error: ''});
   return res;
 }
 function notionPending(){ const s = nState(); return !!(s.key && s.page) && s.stamp !== dataStamp(); }
@@ -928,11 +1028,11 @@ async function autoNotion(){
   finally { notionBusy = false; }
   if (location.hash.startsWith('#/more')) rerender();
 }
-function notionResultText(r){ return r ? `새로 ${r.created} · 수정 ${r.updated} · 정리 ${r.archived}` : ''; }
+function notionResultText(r){ return r ? `새로 ${r.created} · 수정 ${r.updated} · 정리 ${r.archived}${r.boxes ? ` · 고객 요약 ${r.boxes}명 갱신` : ''}` : ''; }
 function notionCard(){
   const s = nState(), on = !!(s.key && s.page);
   return `<div class="card" id="notion-card"><h3>노션 DB 연결</h3>
-    <p class="small muted" style="margin-top:0">고객·만남·약속·제품 기록·메시지·제품 자료를 <b>내 노션 페이지 아래의 DB</b>에 쌓습니다. 바뀐 기록만 다시 쓰고, 앱에서 지운 기록은 노션 휴지통으로 보냅니다.
+    <p class="small muted" style="margin-top:0">기록을 <b>내 노션 페이지 아래의 DB 3개</b>(<b>고객</b> · <b>스케줄</b>: 만남·약속·후속 행동·상대 계획·메시지 · <b>제품</b>: 제품 자료·고객별 제품 기록)에 쌓고, 고객과 연결합니다. 각 <b>고객 페이지 안에는 ‘고객 한눈에 보기’</b>(해야 할 일·만남·제품·메시지 목록)를 자동으로 만들어 둡니다. 바뀐 기록만 다시 쓰고, 앱에서 지운 기록은 노션 휴지통으로 보냅니다.
       <b>노션에서 고친 내용은 앱에 반영되지 않고</b> 다음 보내기 때 앱 내용으로 바뀝니다. 연락처·이메일과 사진은 보내지 않습니다.</p>
     <p>${on ? '<span class="badge green">연결됨</span>' : '<span class="badge gray">연결 안 됨</span>'}
       ${s.last ? ` <span class="small muted">마지막 보내기 ${esc(new Date(s.last).toLocaleString('ko-KR', {timeZone: 'Asia/Seoul'}))} · ${esc(notionResultText(s.result))}</span>` : ''}
@@ -941,7 +1041,7 @@ function notionCard(){
     <details class="fold" ${on ? '' : 'open'}><summary>처음 연결하는 방법 (약 3분)</summary><ol class="small">
       <li>https://www.notion.so/my-integrations 에서 <b>새 통합</b>을 만들고 <b>시크릿 키</b>(ntn_…)를 복사합니다.</li>
       <li>노션에서 DB를 둘 페이지를 열고 오른쪽 위 <b>••• → 연결 → 만든 통합</b>을 추가합니다.</li>
-      <li>아래에 키와 그 페이지 주소를 넣고 저장한 뒤 <b>지금 노션으로 보내기</b>를 누릅니다. 페이지 아래에 DB 6개가 없으면 만들고, 있으면 그대로 씁니다.</li></ol>
+      <li>아래에 키와 그 페이지 주소를 넣고 저장한 뒤 <b>지금 노션으로 보내기</b>를 누릅니다. 페이지 아래에 고객·스케줄·제품 DB가 없으면 만들고, 있으면 그대로 씁니다.</li></ol>
       <p class="small muted">노션 키는 <b>이 기기의 이 브라우저에만</b> 저장되고, 백업 파일에는 들어가지 않습니다. 키는 다른 사람에게 보내지 마세요. 함께 쓰는 기기에서는 연결하지 마세요.</p></details>
     <form data-form="notion" class="mt8" novalidate>
       ${fld('노션 키', 'key', '', {type: 'password', noOpt: true, ph: s.key ? '저장됨 (바꿀 때만 입력)' : 'ntn_…'})}
@@ -958,29 +1058,38 @@ function notionRecords(){
   const name = id => (cust(id) || {}).name || '';
   const kst = s => s ? new Date(new Date(s).getTime() + 9 * 3600e3).toISOString().slice(0, 10) : '';
   return {
-    customers: db.customers.map(c => { const s = stats(c.id); return {id: c.id, name: c.name, job: txt(c.job), source: txt(c.source),
+    customers: db.customers.map(c => { const s = stats(c.id);
+      const nextContact = db.followups.filter(f => f.customerId === c.id && f.status === 'open' && f.date).map(f => f.date).sort()[0] || '';
+      const openPromises = db.promises.filter(p => p.customerId === c.id && p.status === 'open').length;
+      return {id: c.id, name: c.name, job: txt(c.job), source: txt(c.source), nextContact, openPromises,
       stage: `${c.stage}단계 · ${STAGES[c.stage - 1] || ''}`, contactStatus: CSTATUS[c.contactStatus || 'active'], tags: c.tags || [],
       interests: txt(c.interests), lastMeeting: s.last || '', count: s.count, reorder: c.reorderPref ? REORDER[c.reorderPref] : '',
       memo: txt(c.memo), created: kst(c.createdAt)}; }),
-    products: db.products.map(p => ({id: p.id, name: p.name, category: p.category, guide: p.guide, source: p.source, checkedDate: p.checkedDate, note: p.note})),
-    meetings: db.meetings.map(m => {
-      const r = m.record || {}, d = r.detail || {}, fu = db.followups.find(x => x.meetingId === m.id) || {};
-      return {id: m.id, customerId: m.customerId, title: `${fds(m.date)} ${name(m.customerId)}${m.purpose ? ' · ' + txt(m.purpose) : ''}`, date: m.date,
-        time: m.time, place: txt(m.place), purpose: txt(m.purpose), status: {planned: '예정', done: '완료', cancelled: '취소'}[m.status] || '',
-        talk: txt(r.talk), learned: txt(r.learned), saidInterests: txt(d.saidInterests), valueGiven: txt(d.valueGiven),
-        nextAction: txt(fu.action), contactDate: fu.date || '', outfit: (m.style || {}).code || ''}; }),
-    promises: [
-      ...db.promises.map(p => ({id: p.id, customerId: p.customerId, meetingId: p.meetingId || '', kind: '내 약속', content: txt(p.content),
-        promisedDate: p.createdDate || '', dueDate: p.dueDate || '', status: PSTATUS[p.status], doneDate: p.doneDate || '', sched: ''})),
-      ...db.followups.map(f => ({id: f.id, customerId: f.customerId, meetingId: f.meetingId || '', kind: '후속 행동', content: txt(f.action),
-        promisedDate: '', dueDate: f.date || '', status: PSTATUS[f.status], doneDate: '', sched: SCHED[f.scheduleStatus] || ''})),
-      ...db.plans.map(p => ({id: p.id, customerId: p.customerId, meetingId: p.meetingId || '', kind: '상대가 말한 계획', content: txt(p.content),
-        promisedDate: p.date || '', dueDate: '', status: '', doneDate: '', sched: ''}))],
-    productEvents: db.productEvents.map(e => ({id: e.id, customerId: e.customerId, productId: e.productId || '',
-      title: `${fds(e.date)} ${name(e.customerId)} · ${e.productName || ''}`, type: (PRODUCT_EV[e.type] || [e.type])[0], productName: e.productName,
-      date: e.date, text: txt(e.text), amount: e.amount || ''})),
-    messages: db.messages.map(x => ({id: x.id, customerId: x.customerId, body: txt(x.body), status: (MSG_STATUS[x.status] || [x.status])[0],
-      scheduledDate: x.scheduledDate || '', time: x.scheduledTime || '', sentAt: x.sentAt || ''})),
+    // 스케줄: 날짜가 있는 모든 일 (만남 · 내 약속 · 후속 행동 · 상대가 말한 계획 · 메시지)
+    schedule: [
+      ...db.meetings.map(m => {
+        const r = m.record || {}, d = r.detail || {}, fu = db.followups.find(x => x.meetingId === m.id) || {};
+        return {id: m.id, customerId: m.customerId, kind: '만남', title: `${fds(m.date)} ${name(m.customerId)}${m.purpose ? ' · ' + txt(m.purpose) : ''}`,
+          date: m.date, time: m.time || '', status: {planned: '예정', done: '완료', cancelled: '취소'}[m.status] || '', place: txt(m.place),
+          purpose: txt(m.purpose), content: txt(r.talk), learned: txt(r.learned), saidInterests: txt(d.saidInterests), valueGiven: txt(d.valueGiven),
+          nextAction: txt(fu.action), outfit: (m.style || {}).code || ''}; }),
+      ...db.promises.map(p => ({id: p.id, customerId: p.customerId, kind: '내 약속', title: txt(p.content), content: txt(p.content),
+        date: p.dueDate || p.createdDate || '', status: PSTATUS[p.status], doneDate: p.doneDate || ''})),
+      ...db.followups.map(f => ({id: f.id, customerId: f.customerId, kind: '후속 행동', title: txt(f.action), content: txt(f.action),
+        date: f.date || '', status: PSTATUS[f.status], sched: SCHED[f.scheduleStatus] || ''})),
+      ...db.plans.map(p => ({id: p.id, customerId: p.customerId, kind: '상대가 말한 계획', title: txt(p.content), content: txt(p.content), date: p.date || ''})),
+      ...db.messages.map(x => ({id: x.id, customerId: x.customerId, kind: '메시지', title: cut(txt(x.body), 40), content: txt(x.body),
+        date: x.scheduledDate || '', time: x.scheduledTime || '', status: (MSG_STATUS[x.status] || [x.status])[0], doneDate: kst(x.sentAt)})),
+    ],
+    // 제품: 제품 자료(고객 없음) + 고객별 제품 기록
+    products: [
+      ...db.products.map(p => ({id: p.id, kind: '제품 자료', title: p.name, type: '제품 자료', productName: p.name, category: p.category,
+        date: p.checkedDate || '', text: p.note || '', guide: p.guide, source: p.source})),
+      ...db.productEvents.map(e => { const pr = db.products.find(p => p.id === e.productId) || {};
+        return {id: e.id, customerId: e.customerId, title: `${fds(e.date)} ${name(e.customerId)} · ${e.productName || ''}`,
+          type: (PRODUCT_EV[e.type] || [e.type])[0], productName: e.productName, category: pr.category || '', date: e.date, text: txt(e.text),
+          amount: e.amount || ''}; }),
+    ],
   };
 }
 
@@ -1536,6 +1645,7 @@ const submits = {
 /* ===== 이벤트 ===== */
 document.addEventListener('click', e => {
   const el = e.target.closest('[data-act]'); if (!el) return;
+  if (el.dataset.act === 'hint'){ const h = el.nextElementSibling, on = h.hidden; h.hidden = !on; el.setAttribute('aria-expanded', on); return; }
   const fn = actions[el.dataset.act]; if (!fn) return;
   e.preventDefault();
   if (el.dataset.busy) return;               // 연속 클릭 방지
